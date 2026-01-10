@@ -14,6 +14,7 @@ use App\Infrastructure\Repository\UserRepository;
 use App\Infrastructure\Repository\VehicleRepository;
 use App\Support\Exceptions\NotFoundException;
 use App\Support\Exceptions\ValidationException;
+use App\Support\Validation\ValidateDeliveryService;
 use DateInterval;
 use DateTimeImmutable;
 use PDO;
@@ -31,7 +32,8 @@ class DeliveryService
         private UserRepository $users,
         private VehicleRepository $vehicles,
         private ProductRepository $products,
-        private OpenStreetMapService $distanceService
+        private OpenStreetMapService $distanceService,
+        private ValidateDeliveryService $validateDeliveryService,
     ) {
     }
 
@@ -139,18 +141,16 @@ class DeliveryService
             }
 
             foreach ($routes as $index => $routeData) {
-                if (empty($couriers) || empty($vehicles)) {
-                    break;
-                }
+                $validation = $this->validateDeliveryService->generateDeliveriesValidation(
+                    $couriers, 
+                    $vehicles,
+                    $routeData,
+                    $index,
+                    $warnings,
+                );
 
-                if (!is_array($routeData['route'] ?? null) || count($routeData['route']) < 1) {
-                    $warnings[] = 'Маршрут #' . ($index + 1) . ' пропущен: нет точек';
-                    continue;
-                }
-                if (!is_array($routeData['products'] ?? null) || count($routeData['products']) === 0) {
-                    $warnings[] = 'Маршрут #' . ($index + 1) . ' пропущен: нет товаров';
-                    continue;
-                }
+                if ($validation == 'break') break;
+                else continue;
 
                 $courier = $couriers[$index % count($couriers)];
                 $vehicle = $vehicles[$index % count($vehicles)];
@@ -205,15 +205,7 @@ class DeliveryService
 
     private function persistDelivery(array $data, ?int $deliveryId): array
     {
-        $courier = $this->users->findById($data['courier_id']);
-        if (!$courier || $courier['role'] !== UserRole::COURIER) {
-            throw new ValidationException(['courier_id' => 'Курьер не найден или роль некорректна']);
-        }
-
-        $vehicle = $this->vehicles->findById($data['vehicle_id']);
-        if (!$vehicle) {
-            throw new ValidationException(['vehicle_id' => 'Машина не найдена']);
-        }
+        $this->validateDeliveryService->persistDeliveryValidation($data);
 
         $this->validateVehicleCapacity($data, $deliveryId);
         if (count($data['points']) >= 2) {
